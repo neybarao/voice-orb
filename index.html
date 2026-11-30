@@ -720,15 +720,15 @@
       float al, wl;
       if (vK < -0.5) {
         // Almost clear in the middle, a thin saturated rim.
-        al = 0.018 + 0.08 * pow(f, 2.0) + 0.14 * pow(f, 7.0) + 4.0 * pow(f, 34.0);
+        al = 0.018 + 0.07 * pow(f, 2.0) + 0.12 * pow(f, 6.0) + 0.2 * pow(f, 16.0) + 1.5 * pow(f, 70.0);
         al *= mix(1.0, 0.85, uMorph);
         vec3 nf = n * sign(n.z + 1e-6);
         float glint = pow(max(0.0, dot(nf, normalize(vec3(-0.5, 0.6, 0.62)))), 28.0);
         // Bubble thickness: a thin white arc just inside the rim, strongest top-left and bottom.
-        float arc = smoothstep(0.78, 0.87, f) * (1.0 - smoothstep(0.87, 0.94, f));
+        float arc = smoothstep(0.80, 0.9, f) * (1.0 - smoothstep(0.9, 0.96, f));
         vec2 dir = normalize(vS + 1e-6);
         float side = max(smoothstep(0.0, 0.9, dot(dir, vec2(-0.7, 0.7))), 0.6 * smoothstep(0.2, 0.9, -dir.y));
-        wl = (0.9 * glint + arc * (0.12 + 0.55 * side) + 0.3 * pow(f, 20.0)) * mix(1.0, 0.6, uMorph);
+        wl = (0.9 * glint + arc * (0.05 + 0.25 * side)) * mix(1.0, 0.6, uMorph);
       } else {
         al = a * 0.36;
         wl = wh * 0.5;
@@ -822,7 +822,7 @@
     float k = 1.0 - exp(-S.a * 1.5);
     vec3 col = clamp(S.rgb / max(S.a, 1e-4), 0.0, 1.0);
     // Glow: the blurred rim, re-saturated so it reads as coloured light on a pale page.
-    float gk = (1.0 - exp(-B.a * 1.1)) * 0.55;
+    float gk = (1.0 - exp(-B.a * 2.2)) * 0.55;
     vec3 gc = clamp(B.rgb / max(B.a, 1e-4), 0.0, 1.0);
     float lum = dot(gc, vec3(0.2126, 0.7152, 0.0722));
     gc = clamp(mix(vec3(lum), gc, 1.5), 0.0, 1.0);
