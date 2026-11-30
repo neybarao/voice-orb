@@ -1,162 +1,162 @@
 # Voice Orb
 
-Orb animado em WebGL2 que reage à voz: a do usuário (microfone) e a da IA respondendo. Feito para interfaces de voz, com quatro estados, quatro estilos visuais e temas claro e escuro. A página serve para explorar o visual, exportar vídeos para mockups e exportar o código pronto para o app.
+An animated WebGL2 orb that reacts to voice: the user's (microphone) and the AI's as it answers. Built for voice interfaces, with four states, four visual styles and light and dark themes. The page is for exploring the look, exporting videos for mockups and exporting ready-to-use code for the app.
 
 **Site:** https://www.neybarao.com/voice-orb/
 
-## Estados
+## States
 
-| Estado | Forma | Reage a |
+| State | Shape | Reacts to |
 |---|---|---|
-| `idle` | esfera | microfone do usuário (respira calma quando o mic está desligado) |
-| `speaking` | esfera | voz da IA (uma voz de demonstração quando não há áudio da IA) |
-| `thinking` | anel | nada, se move sozinho |
-| `error` | anel em preto e branco | nada |
+| `idle` | sphere | the user's microphone (calm breathing when the mic is off) |
+| `speaking` | sphere | the AI voice (a demo voice when no AI audio is playing) |
+| `thinking` | ring | nothing, it moves on its own |
+| `error` | ring in black and white | nothing |
 
-- Qualquer estado vai para qualquer outro em 1,4 s, a partir de onde o orb estiver, mesmo no meio de uma transição.
-- A cor mostra quem fala: a IA falando deixa o orb mais azul, o usuário falando deixa mais vermelho.
-- Quando aparece, o orb faz uma abertura: começa pequeno e gira até o tamanho final (cerca de 1,4 s). Com "reduzir movimento" ligado no sistema, a abertura não toca.
+- Any state eases into any other in 1.4 s, from wherever the orb is, even mid-transition.
+- Colour shows who is talking: the AI speaking makes the orb bluer, the user talking makes it redder.
+- When it appears, the orb plays an opening: it starts small and spins up to full size (about 1.4 s). With "reduce motion" turned on in the system, the opening is skipped.
 
-## Estilos
+## Styles
 
-| Estilo | Visual |
+| Style | Look |
 |---|---|
-| `dots` | esfera de linhas feitas de pontinhos |
-| `glass` | vidro com fitas de luz por dentro. No dark, brilho intenso com bloom; no light, uma bolha transparente com borda fina colorida e glow na cor de cada trecho da borda |
-| `pearl` | esfera fosca e leitosa com uma folha de tinta torcida girando dentro |
-| `silk` | variação de tela cheia no mesmo estilo do Pearl |
+| `dots` | a sphere of lines made of small dots |
+| `glass` | glass with ribbons of light inside. In dark, an intense glow with bloom; in light, a clear bubble with a thin coloured rim and a glow that takes the colour of each part of the rim |
+| `pearl` | a frosted, milky sphere with a twisted sheet of ink turning inside |
+| `silk` | a full-screen variation in the same family as Pearl |
 
-## Temas
+## Themes
 
-- `auto` segue o sistema (ou o `data-theme` da página que hospeda o orb), `light` força o claro e `dark` força o escuro.
-- Na página, o fundo do light é branco e o do dark é azul-escuro quase preto.
+- `auto` follows the system (or the `data-theme` of the page hosting the orb), `light` forces light and `dark` forces dark.
+- On the page, the light background is white and the dark background is a very dark blue, almost black.
 
-## Usando a página
+## Using the page
 
-Controles na barra de baixo:
+Controls in the bottom bar:
 
-- **Use microphone** liga o seu microfone (estado Idle reage à sua voz).
-- **AI voice** carrega um arquivo de áudio que faz o papel da voz da IA (estado Speaking reage a ele).
-- **Sensitivity** (0,3 a 6), **Size** (0,4 a 1,6) e **Speed** (0 a 3).
-- **Copy link** copia o endereço com as configurações atuais. **Play intro** repete a abertura.
-- Estilo, estado e tema nos botões de baixo.
+- **Use microphone** turns on your microphone (Idle reacts to your voice).
+- **AI voice** loads an audio file that plays the part of the AI voice (Speaking reacts to it).
+- **Sensitivity** (0.3 to 6), **Size** (0.4 to 1.6) and **Speed** (0 to 3).
+- **Copy link** copies the address with the current settings. **Play intro** replays the opening.
+- Style, state and theme in the buttons below.
 
-As configurações ficam salvas no navegador e também vão para o endereço. Parâmetros aceitos na URL:
+Settings are saved in the browser and also written to the address. URL parameters:
 
-| Parâmetro | Valores |
+| Parameter | Values |
 |---|---|
 | `orb` | `dots`, `glass`, `pearl`, `silk` |
 | `state` | `idle`, `speaking`, `thinking`, `error` |
 | `theme` | `auto`, `light`, `dark` |
-| `sens`, `size`, `speed` | números nas faixas acima |
-| `edges` | `solid` desliga as bordas tracejadas das fitas do Glass |
-| `sat` | saturação do Glass no dark (padrão 1,45, máximo 3) |
+| `sens`, `size`, `speed` | numbers in the ranges above |
+| `edges` | `solid` turns off the broken edges of the Glass ribbons |
+| `sat` | Glass saturation in dark (default 1.45, max 3) |
 
-Exemplo: `https://www.neybarao.com/voice-orb/?orb=glass&theme=light&state=thinking`
+Example: `https://www.neybarao.com/voice-orb/?orb=glass&theme=light&state=thinking`
 
-No console do navegador também dá para controlar a página:
+The page can also be controlled from the browser console:
 
 ```js
 voiceOrb.setState('speaking');      // 'idle' | 'speaking' | 'thinking' | 'error'
-voiceOrb.state;                     // estado atual
-await voiceOrb.useMicrophone();     // voz do usuário -> Idle
+voiceOrb.state;                     // current state
+await voiceOrb.useMicrophone();     // user's voice -> Idle
 voiceOrb.stopMicrophone();
-voiceOrb.attachAIVoice(audioEl);    // <audio>/<video> ou MediaStream (ex.: WebRTC) -> Speaking
+voiceOrb.attachAIVoice(audioEl);    // <audio>/<video> or a MediaStream (e.g. WebRTC) -> Speaking
 voiceOrb.playIntro();
 ```
 
-## Export video (para mockups)
+## Export video (for mockups)
 
-O botão **Export video** gera um vídeo quadrado do estilo atual, em loop perfeito.
+The **Export video** button renders a square, seamlessly looping video of the current style.
 
-| Opção | Valores |
+| Option | Values |
 |---|---|
-| Clip | um estado (Idle, Speaking, Thinking, Error), Transition (de um estado para outro), All 4 states (um arquivo por estado), Full loop, Intro |
-| Idle voice | Nobody talking (respira calmo) ou User talking (reage como se o usuário falasse) |
-| Background | Black (visual do dark) ou White (visual do light, fundo #FFFFFF) |
-| Video size | 720, 1080 ou 1440 px |
-| Frame rate | 30 ou 60 |
-| Loop length | 6, 8 ou 10 s |
-| Dot size | 1×, 2× ou 3× (só no Dots; 2× fica bom quando o vídeo é mostrado pequeno no Figma) |
+| Clip | one state (Idle, Speaking, Thinking, Error), Transition (from one state to another), All 4 states (one file per state), Full loop, Intro |
+| Idle voice | Nobody talking (calm breathing) or User talking (reacts as if the user were speaking) |
+| Background | Black (dark look) or White (light look, #FFFFFF background) |
+| Video size | 720, 1080 or 1440 px |
+| Frame rate | 30 or 60 |
+| Loop length | 6, 8 or 10 s |
+| Dot size | 1×, 2× or 3× (Dots only; 2× reads well when the video is shown small in Figma) |
 
-Sai em MP4 (H.264) quando o navegador suporta, senão em WebM (VP9).
+Output is MP4 (H.264) when the browser supports it, otherwise WebM (VP9).
 
-## Export code (integrar no app)
+## Export code (app integration)
 
-O botão **Export code** baixa `voice-orb.js`: um web component `<voice-orb>`, arquivo único e sem dependências, com as configurações atuais da página embutidas (estilo, tema, estado inicial, sensibilidade, tamanho, velocidade e, se quiser, uma cor de fundo). Funciona em HTML puro, em Ionic (Angular, React ou Vue) e no app nativo via Capacitor, porque só precisa de uma WebView com WebGL2.
+The **Export code** button downloads `voice-orb.js`: a `<voice-orb>` web component, one file with no dependencies, with the page's current settings built in (style, theme, starting state, sensitivity, size, speed and, optionally, a background colour). It works in plain HTML, in Ionic (Angular, React or Vue) and in native apps through Capacitor, since it only needs a WebView with WebGL2.
 
 ```js
-import './assets/voice-orb.js';     // uma vez, ex.: main.ts
+import './assets/voice-orb.js';     // once, e.g. main.ts
 ```
 
 ```html
-<voice-orb></voice-orb>                                  <!-- usa o visual exportado -->
+<voice-orb></voice-orb>                                  <!-- uses the exported look -->
 <voice-orb orb="glass" theme="light" state="idle"></voice-orb>
 ```
 
 ```js
 const orb = document.querySelector('voice-orb');
-orb.state = 'thinking';             // ou orb.setState('thinking'); anima em 1,4 s
-await orb.useMicrophone();          // voz do usuário -> Idle (no iOS, chame a partir de um toque)
+orb.state = 'thinking';             // or orb.setState('thinking'); eases over 1.4 s
+await orb.useMicrophone();          // user's voice -> Idle (on iOS, call it from a tap)
 orb.stopMicrophone();
-orb.attachAIVoice(audioEl);         // <audio>/<video> ou MediaStream -> Speaking
+orb.attachAIVoice(audioEl);         // <audio>/<video> or a MediaStream -> Speaking
 orb.detachAIVoice(audioEl);
-orb.playIntro();                    // repete a abertura
-orb.destroy();                      // libera o WebGL quando o orb sair de vez
+orb.playIntro();                    // replays the opening
+orb.destroy();                      // frees WebGL when the orb is gone for good
 ```
 
-### Atributos
+### Attributes
 
-Todos são opcionais e sobrescrevem o que veio da página.
+All optional; they override what came from the page.
 
-| Atributo | Valores |
+| Attribute | Values |
 |---|---|
 | `state` | `idle`, `speaking`, `thinking`, `error` |
 | `orb` | `dots`, `glass`, `pearl`, `silk` |
 | `theme` | `auto`, `light`, `dark` |
-| `sens` | 0,3 a 6 |
-| `size` | 0,4 a 1,6 (1 = mesmo enquadramento da página) |
-| `speed` | 0 a 3 |
-| `background` | cor em hex, ex.: `#0b0f1a` |
-| `intro` | `off` pula a abertura quando o elemento aparece |
+| `sens` | 0.3 to 6 |
+| `size` | 0.4 to 1.6 (1 = same framing as the page) |
+| `speed` | 0 to 3 |
+| `background` | hex colour, e.g. `#0b0f1a` |
+| `intro` | `off` skips the opening when the element appears |
 
-### Fundo
+### Background
 
-- **Light sem `background`:** fundo transparente. A bolha e o glow ficam por cima do que estiver atrás (cor, degradê ou imagem). Vale para Glass e Dots; Pearl e Silk ainda pintam o fundo.
-- **Com `background`:** pinta essa cor. Use para casar com a tela do app.
-- **Dark:** sempre pinta o fundo (a cor do tema ou o `background`).
+- **Light with no `background`:** transparent. The bubble and its glow sit on top of whatever is behind (colour, gradient or image). Applies to Glass and Dots; Pearl and Silk still paint their background.
+- **With `background`:** paints that colour. Use it to match the app screen.
+- **Dark:** always paints its background (the theme colour or `background`).
 
-### Tamanho
+### Size
 
-O orb preenche o elemento. Por padrão o elemento tem largura 100% e é quadrado; defina `width` e `height` no CSS para mudar. O `size` ajusta o orb dentro dessa caixa.
+The orb fills the element. By default the element is 100% wide and square; set `width` and `height` in CSS to change it. `size` scales the orb inside that box.
 
-### Ionic e Capacitor
+### Ionic and Capacitor
 
-- **Ionic Angular:** adicione `CUSTOM_ELEMENTS_SCHEMA` no componente ou módulo que usa `<voice-orb>`.
-- **Capacitor:** o microfone precisa da permissão nativa: `NSMicrophoneUsageDescription` no `Info.plist` do iOS e `RECORD_AUDIO` no manifest do Android.
+- **Ionic Angular:** add `CUSTOM_ELEMENTS_SCHEMA` to the component or module that uses `<voice-orb>`.
+- **Capacitor:** the microphone needs the native permission: `NSMicrophoneUsageDescription` in the iOS `Info.plist` and `RECORD_AUDIO` in the Android manifest.
 
-## Rodar localmente
+## Running locally
 
-Os dois exports precisam da página servida por http (o site ou o servidor local), não aberta direto como arquivo.
+Both exports need the page served over http (the site or the local server), not opened directly as a file.
 
-- Duplo clique em `serve.command` (na primeira vez: botão direito > Abrir, por causa do aviso do macOS).
-- Ou no Terminal, dentro da pasta: `node serve.mjs`
-- Abre em http://localhost:8765. Para parar, feche a janela do Terminal ou use Ctrl+C.
+- Double-click `serve.command` (the first time: right-click > Open, because of the macOS warning).
+- Or in Terminal, inside the folder: `node serve.mjs`
+- Opens at http://localhost:8765. To stop, close the Terminal window or press Ctrl+C.
 
-## Publicação
+## Publishing
 
-Cada push na `main` publica o site pelo GitHub Actions (workflow "Deploy to GitHub Pages").
+Every push to `main` publishes the site through GitHub Actions (the "Deploy to GitHub Pages" workflow).
 
-## Arquivos
+## Files
 
-| Arquivo | Conteúdo |
+| File | Contents |
 |---|---|
-| `index.html` | a página inteira: HTML, CSS, shaders WebGL2 e JS |
-| `orb-component.template.js` | lógica do web component usado pelo Export code |
-| `vendor/mediabunny.min.mjs` | encoder do export de vídeo |
-| `serve.mjs`, `serve.command` | servidor local |
+| `index.html` | the whole page: HTML, CSS, WebGL2 shaders and JS |
+| `orb-component.template.js` | the web component logic used by Export code |
+| `vendor/mediabunny.min.mjs` | video export encoder |
+| `serve.mjs`, `serve.command` | local server |
 
-## Para quem for mexer no código
+## Working on the code
 
-- Os shaders são copiados da página na hora do Export code, então o componente desenha igual à página. Se mudar `advanceMorph`, `liveSpeak` ou o render na página, replique no `orb-component.template.js`.
-- O light e o dark do Glass têm caminhos de render separados (`renderGlassLight` e `renderGlass`). Ao mexer em um, compare o outro antes e depois.
+- Shaders are copied from the page at Export code time, so the component draws exactly like the page. If you change `advanceMorph`, `liveSpeak` or the rendering on the page, mirror it in `orb-component.template.js`.
+- Glass light and dark have separate render paths (`renderGlassLight` and `renderGlass`). When changing one, compare the other before and after.
