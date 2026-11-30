@@ -25,7 +25,7 @@
   }
   body[data-orb="light"] {
     color-scheme: light;
-    --night: #F3F5F9;
+    --night: #FFFFFF;
     --ink: #172033;
     --muted: #5D6880;
     --line: rgba(40, 60, 100, 0.16);
@@ -195,6 +195,8 @@
   <div class="theme" role="group" aria-label="Orb style">
     <button type="button" data-style-choice="dots" aria-pressed="true">Dots</button>
     <button type="button" data-style-choice="glass" aria-pressed="false">Glass</button>
+    <button type="button" data-style-choice="pearl" aria-pressed="false">Pearl</button>
+    <button type="button" data-style-choice="silk" aria-pressed="false">Silk</button>
   </div>
   <div class="theme" id="stateGroup" role="group" aria-label="Orb state">
     <button type="button" data-state-choice="idle" aria-pressed="true">Idle</button>
@@ -665,6 +667,18 @@
            : mix(c3, c4, (g - 0.70) / 0.30);
     return mix(c, vec3(1.0, 0.24, 0.66), smoothstep(-0.55, -1.0, s.y) * 0.45);
   }
+  // Light theme only: the soap-bubble palette (blue left, violet top, coral-orange right, magenta along the bottom).
+  vec3 gradL(vec2 s){
+    float g = clamp(0.5 + 0.6 * dot(s, vec2(0.96, -0.28)) + 0.3 * uHue, 0.0, 1.0);
+    vec3 c0 = vec3(0.16, 0.50, 1.0), c1 = vec3(0.10, 0.34, 1.0), c2 = vec3(0.56, 0.30, 1.0);
+    vec3 c3 = vec3(1.0, 0.30, 0.62), c4 = vec3(1.0, 0.36, 0.12);
+    vec3 c = g < 0.36 ? mix(c0, c1, g / 0.36)
+           : g < 0.52 ? mix(c1, c2, (g - 0.36) / 0.16)
+           : g < 0.68 ? mix(c2, c3, (g - 0.52) / 0.16)
+           : mix(c3, c4, (g - 0.68) / 0.32);
+    c = mix(c, vec3(0.62, 0.30, 1.0), smoothstep(0.55, 1.0, s.y) * 0.35);
+    return mix(c, vec3(1.0, 0.16, 0.86), smoothstep(-0.45, -1.0, s.y) * 0.7);
+  }
   void main(){
     vec3 n = normalize(vN + 1e-7);
     float f = 1.0 - abs(n.z); // fresnel: 0 facing us, 1 edge-on
@@ -699,10 +713,29 @@
     a *= 0.9 + 0.4 * uLevel * (1.0 - uMorph);
     a *= 1.0 + 0.3 * uSpeak * uSpeakE * (1.0 - uMorph); // speaking glows a little with each word
     if (uLight > 0.5) {
-      // Light: no bloom; dense overlaps deepen, coverage caps at 1.
-      float k = min(1.0, a * 0.7);
-      c = mix(c, c * 0.6, smoothstep(0.55, 1.4, a) * 0.6);
-      outColor = vec4(c * k, k);
+      // Light: a clear soap bubble. Additive into a float target; the light composite turns it into
+      // coverage over the page and adds a glow that keeps the colour of each part of the rim.
+      vec3 cl = gradL(vS);
+      cl = mix(cl, vec3(dot(cl, vec3(0.299, 0.587, 0.114)) * 1.1), uGray);
+      float al, wl;
+      if (vK < -0.5) {
+        // Almost clear in the middle, a thin saturated rim.
+        al = 0.018 + 0.08 * pow(f, 2.0) + 0.14 * pow(f, 7.0) + 4.0 * pow(f, 34.0);
+        al *= mix(1.0, 0.85, uMorph);
+        vec3 nf = n * sign(n.z + 1e-6);
+        float glint = pow(max(0.0, dot(nf, normalize(vec3(-0.5, 0.6, 0.62)))), 28.0);
+        // Bubble thickness: a thin white arc just inside the rim, strongest top-left and bottom.
+        float arc = smoothstep(0.78, 0.87, f) * (1.0 - smoothstep(0.87, 0.94, f));
+        vec2 dir = normalize(vS + 1e-6);
+        float side = max(smoothstep(0.0, 0.9, dot(dir, vec2(-0.7, 0.7))), 0.6 * smoothstep(0.2, 0.9, -dir.y));
+        wl = (0.9 * glint + arc * (0.12 + 0.55 * side) + 0.3 * pow(f, 20.0)) * mix(1.0, 0.6, uMorph);
+      } else {
+        al = a * 0.36;
+        wl = wh * 0.5;
+      }
+      al *= 1.0 + 0.25 * uSpeak * uSpeakE * (1.0 - uMorph);
+      vec4 o4 = vec4(cl * al + vec3(wl), al + 0.6 * wl);
+      outColor = any(isnan(o4)) || any(isinf(o4)) ? vec4(0.0) : max(o4, 0.0);
     } else {
       // Dark: linear light into a float target; tone mapping turns overlaps white-hot.
       // Thinking glows brighter; the gain grows with the morph so Listening is unchanged.
@@ -764,6 +797,40 @@
     c += (texture(uTex, vUv + uDir * 3.231).rgb + texture(uTex, vUv - uDir * 3.231).rgb) * 0.070;
     o = vec4(c, 1.0);
   }`;
+  // ---- Light theme glass: blur that keeps alpha, and a composite that lays the bubble and its coloured glow over the page ----
+  const blurLFs = `#version 300 es
+  precision highp float;
+  uniform sampler2D uTex; uniform vec2 uDir;
+  in vec2 vUv; out vec4 o;
+  void main(){
+    vec4 c = texture(uTex, vUv) * 0.227;
+    c += (texture(uTex, vUv + uDir * 1.385) + texture(uTex, vUv - uDir * 1.385)) * 0.316;
+    c += (texture(uTex, vUv + uDir * 3.231) + texture(uTex, vUv - uDir * 3.231)) * 0.070;
+    o = c;
+  }`;
+  const compLFs = `#version 300 es
+  precision highp float;
+  uniform sampler2D uScene, uBloom; uniform vec3 uBg; uniform float uFlipY;
+  uniform float uClear; // 1: transparent background (premultiplied alpha, web component); 0: over uBg
+  in vec2 vUv; out vec4 o;
+  void main(){
+    vec2 uv = vec2(vUv.x, mix(vUv.y, 1.0 - vUv.y, uFlipY));
+    vec4 S = texture(uScene, uv), B = texture(uBloom, uv);
+    if (any(isnan(S))) S = vec4(0.0);
+    if (any(isnan(B))) B = vec4(0.0);
+    // Bubble: coverage from summed alpha, colour = average of what landed on the pixel (white highlights included).
+    float k = 1.0 - exp(-S.a * 1.5);
+    vec3 col = clamp(S.rgb / max(S.a, 1e-4), 0.0, 1.0);
+    // Glow: the blurred rim, re-saturated so it reads as coloured light on a pale page.
+    float gk = (1.0 - exp(-B.a * 1.1)) * 0.55;
+    vec3 gc = clamp(B.rgb / max(B.a, 1e-4), 0.0, 1.0);
+    float lum = dot(gc, vec3(0.2126, 0.7152, 0.0722));
+    gc = clamp(mix(vec3(lum), gc, 1.5), 0.0, 1.0);
+    // Premultiplied layers: glow under the bubble, then over the page colour.
+    vec3 pm = col * k + gc * gk * (1.0 - k);
+    float pa = k + gk * (1.0 - k);
+    o = uClear > 0.5 ? vec4(pm, pa) : vec4(pm + uBg * (1.0 - pa), 1.0);
+  }`;
   const compFs = `#version 300 es
   precision highp float;
   uniform sampler2D uScene, uBloom; uniform vec3 uBg; uniform float uGlow, uSat, uFlipY;
@@ -777,6 +844,354 @@
     c = clamp(mix(vec3(lum), c, uSat), 0.0, 1.0);
     o = vec4(uBg + c * (1.0 - uBg), 1.0);
   }`;
+
+  // ---- Light theme orb: a frosted milky sphere with a twisted sheet of ink turning inside ----
+  // Its own look, drawn per pixel (a short ray march through the sphere). The dark theme never uses it.
+  const inkFs = `#version 300 es
+  precision highp float;
+  uniform vec2 uFit;
+  uniform vec3 uBg;
+  // Clocks as in the glass: *L drive the sphere (Idle / Speaking), *T the ring (Thinking / Error). uLoopP: clip period.
+  uniform float uTimeL, uTimeT, uSpinL, uSpinT, uFlowT, uLoopP;
+  uniform float uLevel, uBass, uHigh, uMorph, uSpeak, uSpeakE, uGray, uHue, uIntro, uFlipY;
+  in vec2 vUv; out vec4 o;
+  const float PI = 3.1415926;
+  ${NOISE_GLSL}
+  ${LOOP_GLSL}
+  float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  vec3 rotY(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, -s*p.x + c*p.z); }
+  vec3 rotX(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z); }
+  // ---- Shape: the sphere (deformed by the voice) morphing into the Thinking ring, like the dark glass ----
+  const float RM = 0.74, RT = 0.24;
+  float gR; // listening radius at the current direction (set by shape())
+  float shape(vec3 p, bool noisy){
+    float listen = 1.0 - uMorph;
+    float r = length(p);
+    float R = 1.0 + 0.04 * uLevel * listen + 0.025 * uSpeak * uSpeakE * listen;
+    if (noisy) {
+      vec3 d = p / max(r, 1e-4);
+      float blob = 0.014 + (0.06 * uLevel + 0.05 * uBass) * listen;
+      float w = snoise(d * 0.55 + drift(vec3(0.0, 0.22, 0.17), uTimeL, uLoopP)) * 0.75 + snoise(d * 1.1 + vec3(3.7, 0.0, 0.0) + drift(vec3(0.13, 0.0, -0.21), uTimeL, uLoopP)) * 0.25;
+      w = w / (1.0 + abs(w) * 0.6);                                   // big pushes round off instead of pinching
+      R += blob * w * 1.3;
+      // Mid-morph the shape goes soft and blobby, as in the dark theme.
+      R += 0.12 * sin(PI * uMorph) * snoise(d * 0.7 + drift(vec3(0.2, -0.15, 0.17), uTimeT, uLoopP));
+    }
+    gR = R;
+    float sph = r - R;
+    float breath = 0.02 * wave(1.7, uTimeT, 0.0, uLoopP) + 0.012 * wave(2.93, uTimeT, 1.3, uLoopP);
+    float tor = length(vec2(length(p.xy) - RM * (1.0 + breath), p.z)) - RT * (1.0 + breath);
+    return mix(sph, tor, uMorph);
+  }
+  vec3 shapeN(vec3 p){
+    vec2 e = vec2(0.004, 0.0);
+    return normalize(vec3(shape(p + e.xyy, true) - shape(p - e.xyy, true),
+                          shape(p + e.yxy, true) - shape(p - e.yxy, true),
+                          shape(p + e.yyx, true) - shape(p - e.yyx, true)));
+  }
+
+  void main(){
+    vec2 uv = vec2(vUv.x, mix(vUv.y, 1.0 - vUv.y, uFlipY));
+    // Opening: grows from small while spinning (uIntro 0 -> 1).
+    float ie = 1.0 - pow(1.0 - uIntro, 3.0);
+    float scale = mix(0.04, 1.0, ie);
+    vec2 q = (uv * 2.0 - 1.0) / (uFit * scale);
+    float pix = 2.0 / (uFit.y * scale * 900.0);                       // ~ one pixel in orb units (for the soft edge)
+    vec3 lilac = mix(vec3(0.78, 0.76, 0.98), vec3(0.8), uGray);
+    float tilt = 0.12 * uMorph;                                       // the ring leans back a little, like the dark one
+    float ct = cos(tilt), st = sin(tilt);
+
+    // 1) Find the surface along the view ray (orthographic, towards -z).
+    if (length(q) > 1.45) { o = vec4(uBg, 1.0); return; }
+    float z = 1.4, minD = 1e3; bool hit = false;
+    vec3 hp = vec3(0.0);
+    for (int i = 0; i < 48; i++) {
+      vec3 p = vec3(q, z);
+      p = vec3(p.x, ct * p.y - st * p.z, st * p.y + ct * p.z);
+      float d = shape(p, true);
+      minD = min(minD, d);
+      if (d < 0.0015) { hit = true; hp = p; break; }
+      z -= max(d * 0.8, 0.008);
+      if (z < -1.4) break;
+    }
+    vec3 page = mix(uBg, lilac, 0.18 * exp(-max(minD, 0.0) * 9.0));
+    if (!hit) {
+      // Soft silhouette: blend in the rim colour right at the edge.
+      float e = 1.0 - smoothstep(0.0, pix * 2.5, minD);
+      o = vec4(mix(page, mix(vec3(0.985, 0.98, 1.0), lilac, 0.8), e * 0.8), 1.0);
+      return;
+    }
+    vec3 n = shapeN(hp);
+    n = vec3(n.x, ct * n.y + st * n.z, -st * n.y + ct * n.z);       // back to view space
+
+    // 2) March through the inside, accumulating ink.
+    const int N = 56;
+    float zEnd = -1.35;
+    float dz = (z - zEnd) / float(N);
+    float jit = (hash(uv * 911.0) - 0.5) * dz * 0.6;
+    vec3 acc = vec3(0.0);
+    float Tr = 1.0;
+    float spin = uSpinL + (1.0 - ie) * 7.0;
+    float amp = 0.26 * (1.0 + 1.2 * uLevel) + 0.1 * uSpeak * uSpeakE;
+    float vis = 1.0 - 0.85 * sin(PI * uMorph);                        // the ink steps back mid-morph
+    float warm = clamp(0.25 + 0.5 * uHue, 0.0, 1.0);                   // user talking: warmer, AI: bluer
+    vec3 pink = mix(vec3(0.86, 0.42, 0.95), vec3(1.0, 0.52, 0.5), warm);
+    vec3 Ld = normalize(vec3(-0.45, 0.7, 0.55));
+    for (int i = 0; i < N; i++) {
+      float zz = z - (float(i) + 0.5) * dz - jit;
+      vec3 p = vec3(q, zz);
+      p = vec3(p.x, ct * p.y - st * p.z, st * p.y + ct * p.z);
+      if (shape(p, false) > 0.02) continue;                         // outside (cheap test, no noise)
+      float back = clamp(0.5 - 0.5 * zz, 0.0, 1.0);
+      float dens = 0.0;
+      vec3 col = vec3(0.0);
+
+      // Sphere ink: the twisted sheet turning inside (Idle / Speaking).
+      if (uMorph < 0.999) {
+        vec3 b = rotY(p / max(gR, 0.5), spin);
+        float yc = amp * wave(0.7, uTimeL, 1.5 * b.x, uLoopP) - 0.05 + (0.05 * uBass + 0.03 * uHigh) * wave(1.9, uTimeL, 2.4 * b.x, uLoopP);
+        float slope = amp * 1.5 * wave(0.7, uTimeL, 1.5 * b.x + 1.5707963, uLoopP);
+        float tw = -0.5 + 0.85 * b.x + 0.4 * wave(0.45, uTimeL, 1.3 * b.x, uLoopP);
+        vec2 dd = vec2(b.z, b.y - yc);
+        float c = cos(tw), s = sin(tw);
+        vec2 l = vec2(c * dd.x + s * dd.y, -s * dd.x + c * dd.y);
+        float th = 0.03 + 0.08 * back, wid = 0.62, es = 0.04 + 0.2 * back;
+        float across = smoothstep(-wid - es, -wid + es, l.x) * (1.0 - smoothstep(wid * 0.55, wid + es * 2.0, l.x));
+        float dS = exp(-l.y * l.y / (th * th)) * across;
+        float side = smoothstep(-0.02, 0.02, l.y * sign(c + 1e-4));
+        float edgeK = smoothstep(0.3, wid + 0.1, l.x);
+        vec3 blue = mix(vec3(0.3, 0.68, 1.0), vec3(0.04, 0.1, 0.72), smoothstep(-wid, wid * 0.5, l.x));
+        vec3 cS = mix(blue, pink, clamp(edgeK * (0.45 + 0.5 * warm) + 0.5 * side * back * back, 0.0, 1.0));
+        vec3 nn = rotY(normalize(vec3(-slope * c, c, -s)), -spin);
+        float diff = abs(dot(nn, Ld));
+        cS = mix(cS * vec3(0.38, 0.42, 0.78), cS * 1.12, smoothstep(0.0, 1.0, pow(diff, 0.8)));
+        cS = mix(cS, vec3(0.55, 0.8, 1.0), pow(diff, 12.0) * 0.4);
+        cS = mix(cS, pink * 1.05, (1.0 - abs(nn.z)) * 0.35);
+        dens += dS * (1.0 - uMorph);
+        col += cS * dS * (1.0 - uMorph);
+      }
+      // Ring ink: a sheet running round inside the tube, turning as it goes (Thinking / Error).
+      if (uMorph > 0.001) {
+        float th0 = atan(p.y, p.x);
+        vec2 cs = vec2(length(p.xy) - RM, p.z);                       // position in the tube's cross-section
+        float a0 = 1.0 * th0 + 1.6 * uSpinT + uFlowT;                 // one twist per lap keeps the hole round
+        vec2 ax = vec2(cos(a0), sin(a0)), nx = vec2(-ax.y, ax.x);
+        float dl = dot(cs, nx), al = dot(cs, ax);
+        float thR = 0.03 + 0.05 * back;
+        float dR = exp(-dl * dl / (thR * thR)) * (1.0 - smoothstep(RT * 0.55, RT * 0.95, abs(al)));
+        vec3 blueR = mix(vec3(0.3, 0.68, 1.0), vec3(0.06, 0.16, 0.85), smoothstep(-RT, RT, al));
+        vec3 cR = mix(blueR, pink, smoothstep(-0.5, 0.9, p.x + 0.35 * uHue));
+        vec3 nn = normalize(vec3(cos(th0) * nx.x, sin(th0) * nx.x, nx.y));
+        float diff = abs(dot(nn, Ld));
+        cR = mix(cR * vec3(0.4, 0.45, 0.8), cR * 1.1, smoothstep(0.0, 1.0, pow(diff, 0.8)));
+        dens += dR * uMorph;
+        col += cR * dR * uMorph;
+      }
+      if (dens < 1e-4) continue;
+      col /= dens;
+      col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))) * 0.9, uGray);
+      float a = 1.0 - exp(-dens * vis * dz * 15.0);
+      acc += Tr * a * col;
+      Tr *= 1.0 - a;
+    }
+
+    // 3) Milky inside, frosted membrane and the shell's own light.
+    vec3 milk = mix(vec3(0.985, 0.98, 1.0), vec3(1.0), smoothstep(0.2, -0.8, hp.y) * 0.8);
+    vec3 col = milk * Tr + acc;
+    float rim = clamp(pow(1.0 - abs(n.z), 1.2) * 1.15, 0.0, 1.0);
+    float lowLeft = smoothstep(0.3, -1.0, hp.x + hp.y);
+    vec3 mem = mix(vec3(0.985, 0.98, 1.0), lilac, clamp(rim * 0.9 + lowLeft * 0.25 * rim, 0.0, 1.0));
+    col = mix(col, mem, 0.05 + 0.6 * rim);
+    col = mix(col, vec3(1.0, 0.86, 0.8), 0.12 * rim * smoothstep(-0.2, 0.9, hp.x - hp.y) * (1.0 - uGray));
+    vec3 Ls = normalize(vec3(-0.45, 0.6, 0.65));
+    float lit = dot(n, Ls);
+    col *= mix(0.88, 1.03, smoothstep(-0.6, 0.9, lit));
+    col = mix(col, lilac * 0.92, smoothstep(0.2, -0.7, lit) * 0.25 * (1.0 - uGray * 0.5));
+    float spec = pow(max(dot(reflect(vec3(0.0, 0.0, -1.0), n), Ls), 0.0), 18.0);
+    col = mix(col, vec3(1.0), spec * 0.4);
+    col += (hash(uv * 1733.0) - 0.5) * 0.018;
+    o = vec4(col, 1.0);
+  }`;
+
+  // ---- Silk: a clear glass sphere with layers of translucent silk turning inside ----
+  const silkFs = `#version 300 es
+  precision highp float;
+  uniform vec2 uFit;
+  uniform vec3 uBg;
+  // Clocks as in the glass: *L drive the sphere (Idle / Speaking), *T the ring (Thinking / Error). uLoopP: clip period.
+  uniform float uTimeL, uTimeT, uSpinL, uSpinT, uFlowT, uLoopP;
+  uniform float uLevel, uBass, uHigh, uMorph, uSpeak, uSpeakE, uGray, uHue, uIntro, uFlipY;
+  in vec2 vUv; out vec4 o;
+  const float PI = 3.1415926;
+  ${NOISE_GLSL}
+  ${LOOP_GLSL}
+  float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  vec3 rotY(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, -s*p.x + c*p.z); }
+  vec3 rotX(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z); }
+  // ---- Shape: the sphere (deformed by the voice) morphing into the Thinking ring, like the dark glass ----
+  const float RM = 0.74, RT = 0.24;
+  float gR; // listening radius at the current direction (set by shape())
+  float shape(vec3 p, bool noisy){
+    float listen = 1.0 - uMorph;
+    float r = length(p);
+    float R = 1.0 + 0.04 * uLevel * listen + 0.025 * uSpeak * uSpeakE * listen;
+    if (noisy) {
+      vec3 d = p / max(r, 1e-4);
+      float blob = 0.014 + (0.06 * uLevel + 0.05 * uBass) * listen;
+      float w = snoise(d * 0.55 + drift(vec3(0.0, 0.22, 0.17), uTimeL, uLoopP)) * 0.75 + snoise(d * 1.1 + vec3(3.7, 0.0, 0.0) + drift(vec3(0.13, 0.0, -0.21), uTimeL, uLoopP)) * 0.25;
+      w = w / (1.0 + abs(w) * 0.6);                                   // big pushes round off instead of pinching
+      R += blob * w * 1.3;
+      // Mid-morph the shape goes soft and blobby, as in the dark theme.
+      R += 0.12 * sin(PI * uMorph) * snoise(d * 0.7 + drift(vec3(0.2, -0.15, 0.17), uTimeT, uLoopP));
+    }
+    gR = R;
+    float sph = r - R;
+    float breath = 0.02 * wave(1.7, uTimeT, 0.0, uLoopP) + 0.012 * wave(2.93, uTimeT, 1.3, uLoopP);
+    float tor = length(vec2(length(p.xy) - RM * (1.0 + breath), p.z)) - RT * (1.0 + breath);
+    return mix(sph, tor, uMorph);
+  }
+  vec3 shapeN(vec3 p){
+    vec2 e = vec2(0.004, 0.0);
+    return normalize(vec3(shape(p + e.xyy, true) - shape(p - e.xyy, true),
+                          shape(p + e.yxy, true) - shape(p - e.yxy, true),
+                          shape(p + e.yyx, true) - shape(p - e.yyx, true)));
+  }
+
+  // The Glass palette: blue on the left (cyan up top), red on the right, violet only in the seam, pink along the bottom.
+  // uHue (who is talking) slides it like in the Glass: the AI bluer, the user redder.
+  vec3 glassGrad(vec2 s){
+    float g = clamp(0.5 + 0.6 * dot(s, vec2(0.96, -0.28)) + 0.3 * uHue, 0.0, 1.0);
+    vec3 c0 = vec3(0.22, 0.58, 1.0), c1 = vec3(0.08, 0.26, 1.0), c2 = vec3(0.55, 0.16, 0.88);
+    vec3 c3 = vec3(1.0, 0.14, 0.12), c4 = vec3(1.0, 0.22, 0.14);
+    vec3 c = g < 0.38 ? mix(c0, c1, g / 0.38)
+           : g < 0.54 ? mix(c1, c2, (g - 0.38) / 0.16)
+           : g < 0.70 ? mix(c2, c3, (g - 0.54) / 0.16)
+           : mix(c3, c4, (g - 0.70) / 0.30);
+    return mix(c, vec3(1.0, 0.24, 0.66), smoothstep(-0.55, -1.0, s.y) * 0.45);
+  }
+  void main(){
+    vec2 uv = vec2(vUv.x, mix(vUv.y, 1.0 - vUv.y, uFlipY));
+    // Opening: grows from small while spinning (uIntro 0 -> 1).
+    float ie = 1.0 - pow(1.0 - uIntro, 3.0);
+    float scale = mix(0.04, 1.0, ie);
+    vec2 q = (uv * 2.0 - 1.0) / (uFit * scale);
+    float pix = 2.0 / (uFit.y * scale * 900.0);                       // ~ one pixel in orb units (for the soft edge)
+    vec3 lilac = mix(vec3(0.86, 0.84, 0.9), vec3(0.85), uGray); // a faint cool grey for clear glass
+    float tilt = 0.12 * uMorph;                                       // the ring leans back a little, like the dark one
+    float ct = cos(tilt), st = sin(tilt);
+
+    // 1) Find the surface along the view ray (orthographic, towards -z).
+    if (length(q) > 1.45) { o = vec4(uBg, 1.0); return; }
+    float z = 1.4, minD = 1e3; bool hit = false;
+    vec3 hp = vec3(0.0);
+    for (int i = 0; i < 48; i++) {
+      vec3 p = vec3(q, z);
+      p = vec3(p.x, ct * p.y - st * p.z, st * p.y + ct * p.z);
+      float d = shape(p, true);
+      minD = min(minD, d);
+      if (d < 0.0015) { hit = true; hp = p; break; }
+      z -= max(d * 0.8, 0.008);
+      if (z < -1.4) break;
+    }
+    vec3 page = uBg * (1.0 - 0.07 * exp(-max(minD, 0.0) * 10.0) * smoothstep(0.6, -0.9, q.y)); // soft contact shadow, lower side
+    if (!hit) {
+      // Soft silhouette: blend in the rim colour right at the edge.
+      float e = 1.0 - smoothstep(0.0, pix * 2.5, minD);
+      o = vec4(mix(page, vec3(0.86, 0.87, 0.9), e * 0.7), 1.0);
+      return;
+    }
+    vec3 n = shapeN(hp);
+    n = vec3(n.x, ct * n.y + st * n.z, -st * n.y + ct * n.z);       // back to view space
+
+    // 2) March through the inside: layers of translucent silk turning and folding over each other.
+    const int N = 56;
+    float zEnd = -1.35;
+    float dz = (z - zEnd) / float(N);
+    float jit = (hash(uv * 911.0) - 0.5) * dz * 0.6;
+    vec3 acc = vec3(0.0);
+    float Tr = 1.0;
+    float spin = uSpinL + (1.0 - ie) * 7.0;
+    float amp = 0.22 * (1.0 + 1.2 * uLevel) + 0.1 * uSpeak * uSpeakE;
+    float vis = 1.0 - 0.85 * sin(PI * uMorph);
+    vec3 Ld = normalize(vec3(-0.45, 0.7, 0.55));
+    for (int i = 0; i < N; i++) {
+      float zz = z - (float(i) + 0.5) * dz - jit;
+      vec3 p = vec3(q, zz);
+      p = vec3(p.x, ct * p.y - st * p.z, st * p.y + ct * p.z);
+      if (shape(p, false) > 0.02) continue;
+      float back = clamp(0.5 - 0.5 * zz, 0.0, 1.0);
+      float dens = 0.0;
+      vec3 col = vec3(0.0);
+      if (uMorph < 0.999) {
+        for (int k = 0; k < 3; k++) {
+          float fk = float(k);
+          vec3 b = rotY(p / max(gR, 0.5), spin * (1.0 + 0.18 * fk) + fk * 2.1);
+          b = rotX(b, 0.32 * fk - 0.3);
+          float yc = amp * (0.8 + 0.25 * fk) * wave(0.5 + 0.13 * fk, uTimeL, 1.3 * b.x + fk * 1.7, uLoopP) + (fk - 1.0) * 0.36
+                   + (0.05 * uBass + 0.03 * uHigh) * wave(1.7, uTimeL, 2.2 * b.x + fk, uLoopP);
+          float slope = amp * (0.8 + 0.25 * fk) * (1.3) * wave(0.5 + 0.13 * fk, uTimeL, 1.3 * b.x + fk * 1.7 + 1.5707963, uLoopP);
+          float tw = -0.4 + 0.7 * b.x + 0.5 * wave(0.35, uTimeL, 1.1 * b.x + 2.0 * fk, uLoopP);
+          vec2 dd = vec2(b.z, b.y - yc);
+          float c = cos(tw), s = sin(tw);
+          vec2 l = vec2(c * dd.x + s * dd.y, -s * dd.x + c * dd.y);
+          float th = 0.04 + 0.09 * back, wid = 0.55, es = 0.05 + 0.25 * back;
+          float across = smoothstep(-wid - es, -wid + es * 0.5, l.x) * (1.0 - smoothstep(wid * 0.4, wid + es * 2.5, l.x));
+          float fib = 0.94 + 0.06 * sin(l.x * 34.0 + 4.0 * b.x + fk);      // faint silk fibres
+          float dk = exp(-l.y * l.y / (th * th)) * across * fib * (k == 0 ? 1.0 : k == 1 ? 0.6 : 0.4); // one main sheet, two softer ones
+          // Glass colours by where the silk sits on screen; each layer leans a little differently across the gradient.
+          vec3 ck = glassGrad(p.xy + vec2((fk - 1.0) * 0.35, 0.0));
+          vec3 nn = rotY(rotX(normalize(vec3(-slope * c, c, -s)), 0.3 - 0.32 * fk), -(spin * (1.0 + 0.18 * fk) + fk * 2.1));
+          float diff = abs(dot(nn, Ld));
+          ck = mix(ck * vec3(0.92, 0.85, 0.88), mix(ck, vec3(1.0), 0.22), smoothstep(0.0, 1.0, diff));
+          ck = mix(ck, vec3(0.96, 0.97, 1.0), pow(1.0 - abs(nn.z), 3.0) * 0.45); // folds turning edge-on catch the light
+          dens += dk * (1.0 - uMorph);
+          col += ck * dk * (1.0 - uMorph);
+        }
+      }
+      if (uMorph > 0.001) {
+        float th0 = atan(p.y, p.x);
+        vec2 cs = vec2(length(p.xy) - RM, p.z);
+        for (int k = 0; k < 2; k++) {
+          float fk = float(k);
+          float a0 = th0 + 1.6 * uSpinT + uFlowT + fk * 1.7;
+          vec2 ax = vec2(cos(a0), sin(a0)), nx = vec2(-ax.y, ax.x);
+          float dl = dot(cs, nx), al = dot(cs, ax);
+          float thR = 0.035 + 0.05 * back;
+          float fib = 0.94 + 0.06 * sin(al * 40.0 + 3.0 * th0);
+          float dR = exp(-dl * dl / (thR * thR)) * (1.0 - smoothstep(RT * 0.5, RT * 0.95, abs(al))) * fib;
+          vec3 cR = glassGrad(p.xy + vec2((fk - 0.5) * 0.3, 0.0));
+          vec3 nn = normalize(vec3(cos(th0) * nx.x, sin(th0) * nx.x, nx.y));
+          float diff = abs(dot(nn, Ld));
+          cR = mix(cR * vec3(0.92, 0.85, 0.88), mix(cR, vec3(1.0), 0.22), smoothstep(0.0, 1.0, diff));
+          dR *= 0.45;                                                 // the ring carries more silk: keep it see-through
+          dens += dR * uMorph;
+          col += cR * dR * uMorph;
+        }
+      }
+      if (dens < 1e-4) continue;
+      col /= dens;
+      col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))) * 0.95, uGray);
+      float a = 1.0 - exp(-dens * vis * dz * 18.0);                       // translucent: layers show through each other
+      acc += Tr * a * col;
+      Tr *= 1.0 - a;
+    }
+
+    // 3) Clear glass: the page shows through; the edge, highlights and a little rainbow define the sphere.
+    vec3 col = vec3(1.0) * Tr + acc;
+    float rim = clamp(pow(1.0 - abs(n.z), 1.6) * 1.2, 0.0, 1.0);
+    vec3 iri = 0.92 + 0.08 * cos(6.2831853 * (atan(n.y, n.x) / 6.2831853 * 2.0 + rim * 0.8 + vec3(0.0, 0.33, 0.67)));
+    iri = mix(iri, vec3(0.9), uGray);
+    col = mix(col, vec3(0.9, 0.91, 0.94) * iri, rim * 0.55);              // the glass edge, faintly iridescent
+    float edgeLine = smoothstep(0.75, 1.0, 1.0 - abs(n.z));
+    col = mix(col, vec3(0.78, 0.8, 0.85), edgeLine * 0.5);              // a thin darker line holds the outline on white
+    vec3 Ls = normalize(vec3(-0.45, 0.6, 0.65));
+    float spec = pow(max(dot(reflect(vec3(0.0, 0.0, -1.0), n), Ls), 0.0), 40.0);
+    col = mix(col, vec3(1.0), spec * 0.8);                               // glossy highlight
+    float band = smoothstep(0.55, 0.75, 1.0 - abs(n.z)) * (1.0 - smoothstep(0.8, 0.95, 1.0 - abs(n.z))) * smoothstep(-0.2, 0.6, dot(n.xy, vec2(-0.6, 0.8)));
+    col = mix(col, vec3(1.0), band * 0.6);                               // bright reflection along the upper-left edge
+    col += (hash(uv * 1733.0) - 0.5) * 0.01;
+    o = vec4(col, 1.0);
+  }`;
   function program(vsrc, fsrc) {
     const p = gl.createProgram();
     gl.attachShader(p, compile(gl.VERTEX_SHADER, vsrc));
@@ -788,6 +1203,17 @@
   const blurProg = program(postVs, blurFs);
   const compProg = program(postVs, compFs);
   const BU = { tex: gl.getUniformLocation(blurProg, 'uTex'), dir: gl.getUniformLocation(blurProg, 'uDir') };
+  const blurLProg = program(postVs, blurLFs), compLProg = program(postVs, compLFs);
+  const BLU = { tex: gl.getUniformLocation(blurLProg, 'uTex'), dir: gl.getUniformLocation(blurLProg, 'uDir') };
+  const CLU = { scene: gl.getUniformLocation(compLProg, 'uScene'), bloom: gl.getUniformLocation(compLProg, 'uBloom'),
+                bg: gl.getUniformLocation(compLProg, 'uBg'), flip: gl.getUniformLocation(compLProg, 'uFlipY') };
+  // Full-screen orb styles (Pearl, Silk): one program each, same uniforms.
+  function orbProgram(fsrc) {
+    const prog = program(postVs, fsrc), U = {};
+    ['uFit','uBg','uTimeL','uTimeT','uSpinL','uSpinT','uFlowT','uLoopP','uLevel','uBass','uHigh','uMorph','uSpeak','uSpeakE','uGray','uHue','uIntro','uFlipY'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+    return { prog, U };
+  }
+  const PEARL = orbProgram(inkFs), SILK = orbProgram(silkFs);
   const CU = { scene: gl.getUniformLocation(compProg, 'uScene'), bloom: gl.getUniformLocation(compProg, 'uBloom'),
                bg: gl.getUniformLocation(compProg, 'uBg'), glow: gl.getUniformLocation(compProg, 'uGlow'),
                sat: gl.getUniformLocation(compProg, 'uSat'), flip: gl.getUniformLocation(compProg, 'uFlipY') };
@@ -831,7 +1257,7 @@
   const themeButtons = document.querySelectorAll('[data-theme-choice]');
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   let themeChoice = 'auto';
-  let styleChoice = 'dots';      // 'dots' | 'glass'
+  let styleChoice = 'dots';      // 'dots' | 'glass' | 'pearl' | 'silk'
   let stateChoice = 'idle'; // 'idle' (waiting / listening) | 'speaking' | 'thinking' (both styles)
   const styleButtons = document.querySelectorAll('[data-style-choice]');
   const stateButtons = document.querySelectorAll('[data-state-choice]');
@@ -857,7 +1283,7 @@
     gl.uniform1f(GU.uLight, light ? 1 : 0);
     gl.useProgram(prog);
     gl.uniform1f(U.uLight, light ? 1 : 0);
-    if (light) { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.clearColor(0.953, 0.961, 0.976, 1); }
+    if (light) { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.clearColor(1, 1, 1, 1); }
     else { gl.blendFunc(gl.ONE, gl.ONE); gl.clearColor(0.027, 0.043, 0.078, 1); }
   }
   systemDark.addEventListener('change', applyTheme);
@@ -916,7 +1342,7 @@
     const th = q.get('theme') || saved.theme;
     if (th === 'auto' || th === 'light' || th === 'dark') themeChoice = th;
     const orb = q.get('orb') || saved.orb;
-    if (orb === 'dots' || orb === 'glass') styleChoice = orb;
+    if (['dots', 'glass', 'pearl', 'silk'].includes(orb)) styleChoice = orb;
     const st = q.get('state') || saved.state;
     if (st === 'idle' || st === 'speaking' || st === 'thinking' || st === 'error') stateChoice = st;
     else if (st === 'listening') stateChoice = 'idle'; // older links
@@ -1161,7 +1587,82 @@
     gl.clearColor(0.027, 0.043, 0.078, 1); // dark clear colour for the next frame (blend stays ONE, ONE)
   }
 
+  // Light theme glass: same geometry and motion, drawn into the float target, then bubble + coloured glow over `bg`.
+  function renderGlassLight(st, rt, out, w, h, bg, flipY) {
+    gl.useProgram(gprog);
+    gl.uniform1f(GU.uLight, 1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, rt.scene.fbo);
+    gl.viewport(0, 0, rt.scene.w, rt.scene.h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    renderGlass(st, null); // sets the uniforms and draws the meshes into the bound target
+
+    gl.disable(gl.BLEND);
+    gl.useProgram(blurLProg);
+    gl.bindVertexArray(postVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(BLU.tex, 0);
+    const pass = (src, dst, dx, dy) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, dst.w, dst.h);
+      gl.bindTexture(gl.TEXTURE_2D, src.tex);
+      gl.uniform2f(BLU.dir, dx / src.w, dy / src.h);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    pass(rt.scene, rt.a, 0, 0);
+    pass(rt.a, rt.b, 1, 0); pass(rt.b, rt.a, 0, 1);
+    pass(rt.a, rt.b, 2.5, 0); pass(rt.b, rt.a, 0, 2.5);
+    pass(rt.a, rt.b, 4, 0); pass(rt.b, rt.a, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(compLProg);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rt.scene.tex);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, rt.a.tex);
+    gl.uniform1i(CLU.scene, 0); gl.uniform1i(CLU.bloom, 1);
+    gl.uniform3f(CLU.bg, bg[0], bg[1], bg[2]);
+    gl.uniform1f(CLU.flip, flipY ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // Back to the light theme's state for the other styles.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(1, 1, 1, 1);
+  }
+
   const DARK_BG = [0.027, 0.043, 0.078];
+  const LIGHT_BG = [1, 1, 1];
+  const inkEase = { level: 0, bass: 0, high: 0, speakE: 0 };
+  // Pearl: the ink orb, drawn straight to `out` (one full-screen pass, no blending).
+  function renderInk(st, out, w, h, bg, flipY, P = PEARL) {
+    const IU = P.U;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.useProgram(P.prog);
+    gl.bindVertexArray(postVao);
+    gl.uniform2f(IU.uFit, st.fit[0], Math.abs(st.fit[1]));
+    gl.uniform3f(IU.uBg, bg[0], bg[1], bg[2]);
+    gl.uniform1f(IU.uTimeL, st.timeL); gl.uniform1f(IU.uTimeT, st.timeT);
+    gl.uniform1f(IU.uSpinL, st.spinL * 0.6); gl.uniform1f(IU.uSpinT, st.spinT);
+    gl.uniform1f(IU.uFlowT, st.flowT); gl.uniform1f(IU.uLoopP, st.loopP || 0);
+    gl.uniform1f(IU.uLevel, st.level);
+    gl.uniform1f(IU.uBass, st.bass);
+    gl.uniform1f(IU.uHigh, st.high);
+    gl.uniform1f(IU.uMorph, st.morph);
+    gl.uniform1f(IU.uSpeak, st.speak || 0);
+    gl.uniform1f(IU.uSpeakE, st.speakE || 0);
+    gl.uniform1f(IU.uGray, st.gray || 0);
+    gl.uniform1f(IU.uHue, st.hue || 0);
+    gl.uniform1f(IU.uIntro, st.introOn ? Math.min(1, (st.introT || 0) / 1.4) : 1);
+    gl.uniform1f(IU.uFlipY, flipY ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.enable(gl.BLEND);
+  }
   // Speaking uniforms for either program (missing values = not speaking).
   function setSpeak(L, st) {
     gl.uniform1f(L.uSpeak, st.speak || 0);
@@ -1213,8 +1714,16 @@
     // Live, both clock sets are the same clock.
     const st = Object.assign({ timeL: motionTime, timeT: motionTime, spinL: spin, spinT: spin, flowL: flow, flowT: flow,
                  morph: m, fit: liveFit, introOn: introT < INTRO_END ? 1 : 0, introT }, liveSpeak());
-    if (isLight) { gl.useProgram(gprog); gl.uniform1f(GU.uLight, 1); renderGlass(st, null); return; }
+    if (isLight) { renderGlassLight(st, { scene: rtScene, a: rtA, b: rtB }, null, canvas.width, canvas.height, LIGHT_BG, false); return; }
     renderGlass(st, { scene: rtScene, a: rtA, b: rtB }, null, canvas.width, canvas.height, DARK_BG, false);
+  }
+
+  function drawPearl(m, P = PEARL) {
+    const st = Object.assign({ timeL: motionTime, timeT: motionTime, spinL: spin, spinT: spin, flowL: flow, flowT: flow,
+                 morph: m, fit: liveFit, introOn: introT < INTRO_END ? 1 : 0, introT }, liveSpeak());
+    // Ease the voice in and out so the soft orb swells like liquid instead of jumping with each peak.
+    for (const k in inkEase) { inkEase[k] += ((st[k] || 0) - inkEase[k]) * (st[k] > inkEase[k] ? 0.18 : 0.08); st[k] = inkEase[k]; }
+    renderInk(st, null, canvas.width, canvas.height, isLight ? LIGHT_BG : DARK_BG, false, P);
   }
 
   // Opening: the orb starts small and spins up to its full size (~1.4 s). Plays on load, when a style is picked,
@@ -1238,6 +1747,8 @@
     const m = advanceMorph(dt, speed);
     introT = Math.min(INTRO_END, introT + dt);
     if (styleChoice === 'glass') drawGlass(m);
+    else if (styleChoice === 'pearl') drawPearl(m);
+    else if (styleChoice === 'silk') drawPearl(m, SILK);
     else {
       renderDots(Object.assign({ timeL: motionTime, timeT: motionTime, rotL: rot, spinT: spin, flowT: flow, morph: m,
                       fit: liveFit, introOn: introT < INTRO_END ? 1 : 0, introT }, liveSpeak()), null, canvas.width, canvas.height, dpr);
@@ -1389,7 +1900,9 @@
       gl.useProgram(prog); gl.uniform1f(U.uLight, white ? 1 : 0);
       for (let k = 0; k < N; k++) {
         const st = stateAt(k / fps);
-        if (white) {
+        if (white && style === 'glass') {
+          renderGlassLight(st, rt, out.fbo, W, H, [1, 1, 1], true);
+        } else if (white) {
           gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
           gl.viewport(0, 0, W, H);
           gl.clearColor(1, 1, 1, 1);
@@ -1398,10 +1911,14 @@
           gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
           st.fit = [0.6, -0.6]; // flipped, so readPixels comes out top-down
           if (style === 'glass') renderGlass(st, null);
+          else if (style === 'pearl' || style === 'silk') renderInk(st, out.fbo, W, H, [1, 1, 1], true, style === 'silk' ? SILK : PEARL);
           else renderDots(st, out.fbo, W, H, W / 800 * dot);
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         } else if (style === 'glass') {
           renderGlass(st, rt, out.fbo, W, H, [0, 0, 0], true);
+        } else if (style === 'pearl' || style === 'silk') {
+          st.fit = [0.6, 0.6];
+          renderInk(st, out.fbo, W, H, [0, 0, 0], true, style === 'silk' ? SILK : PEARL);
         } else {
           gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
           gl.viewport(0, 0, W, H);
@@ -1548,7 +2065,7 @@
     const cap = x => x[0].toUpperCase() + x.slice(1);
     return [['Style', cap(c.orb)], ['Theme', cap(c.theme)], ['Starts in', TITLE[c.state]],
             ['Sensitivity', c.sens.toFixed(1) + '×'], ['Size', Math.round(c.size * 100) + '%'], ['Speed', c.speed.toFixed(1) + '×'],
-            ['Background', c.background || 'theme colour']];
+            ['Background', c.background || (c.theme === 'dark' ? 'theme colour' : 'transparent in light, theme colour in dark')]];
   }
   function showCodeSummary() {
     const dl = document.getElementById('codeSummary');
@@ -1565,7 +2082,7 @@
     const tpl = await res.text();
     const c = codeConfig();
     const lit = v => /[`\\]|\$\{/.test(v) ? JSON.stringify(v) : '`' + v + '`';
-    const shaders = '{\n' + Object.entries({ vs, fs, gvs, gfs, postVs, blurFs, compFs })
+    const shaders = '{\n' + Object.entries({ vs, fs, gvs, gfs, postVs, blurFs, compFs, blurLFs, compLFs, inkFs, silkFs })
       .map(([k, v]) => '    ' + k + ': ' + lit(v)).join(',\n') + '\n  }';
     const stamp = 'Exported ' + new Date().toISOString().slice(0, 10) + ' from ' + location.origin + location.pathname
       + ' · ' + codeSummary(c).map(([k, v]) => k + ' ' + v).join(' · ');

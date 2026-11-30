@@ -11,6 +11,7 @@
  *   <voice-orb state="thinking"></voice-orb>         // attributes override it: state, orb, theme, sens, size, speed, background
  *
  *   const orb = document.querySelector('voice-orb');
+ *   <voice-orb orb="pearl"></voice-orb>              // style: 'dots' | 'glass' | 'pearl' | 'silk'
  *   orb.state = 'speaking';                          // 'idle' | 'speaking' | 'thinking' | 'error' (eases over 1.4 s)
  *   await orb.useMicrophone();                       // user's voice -> drives Idle (call from a tap on iOS)
  *   orb.stopMicrophone();
@@ -43,7 +44,7 @@
   const MORPH_SECS = 1.4;
   const INTRO_END = 1.4; // opening length in seconds
   const SPEECH = { syl: 4.2, phr: 0.3 };
-  const BG = { dark: [0.027, 0.043, 0.078], light: [0.953, 0.961, 0.976] };
+  const BG = { dark: [0.027, 0.043, 0.078], light: [1, 1, 1] };
   const SILENT = { level: 0, bass: 0, mid: 0, high: 0 };
 
   function hexColor(s) {
@@ -150,7 +151,7 @@
 
     // ---- WebGL setup (same programs and meshes as the page) ----
     _init() {
-      const gl = this._canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+      const gl = this._canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
       if (!gl) { console.warn('<voice-orb>: WebGL2 is not available.'); return false; }
       this.gl = gl;
       const compile = (type, src) => {
@@ -220,6 +221,24 @@
       this.CU = { scene: gl.getUniformLocation(c, 'uScene'), bloom: gl.getUniformLocation(c, 'uBloom'), bg: gl.getUniformLocation(c, 'uBg'),
                   glow: gl.getUniformLocation(c, 'uGlow'), sat: gl.getUniformLocation(c, 'uSat'), flip: gl.getUniformLocation(c, 'uFlipY') };
       this.postVao = gl.createVertexArray();
+      // Light theme glass: blur that keeps alpha, and the bubble + coloured glow composite.
+      this.blurLProg = program(SH.postVs, SH.blurLFs);
+      this.compLProg = program(SH.postVs, SH.compLFs);
+      this.BLU = { tex: gl.getUniformLocation(this.blurLProg, 'uTex'), dir: gl.getUniformLocation(this.blurLProg, 'uDir') };
+      const cl = this.compLProg;
+      this.CLU = { scene: gl.getUniformLocation(cl, 'uScene'), bloom: gl.getUniformLocation(cl, 'uBloom'),
+                   bg: gl.getUniformLocation(cl, 'uBg'), flip: gl.getUniformLocation(cl, 'uFlipY'),
+                   clear: gl.getUniformLocation(cl, 'uClear') };
+      // Pearl: the frosted orb with ink inside (one full-screen pass).
+      // Pearl and Silk: full-screen orb styles, one program each with the same uniforms.
+      const orbProg = fsrc => {
+        const prog = program(SH.postVs, fsrc), U = {};
+        ['uFit','uBg','uTimeL','uTimeT','uSpinL','uSpinT','uFlowT','uLoopP','uLevel','uBass','uHigh','uMorph','uSpeak','uSpeakE','uGray','uHue','uIntro','uFlipY']
+          .forEach(n => U[n] = gl.getUniformLocation(prog, n));
+        return { prog, U };
+      };
+      this.orbs = { pearl: orbProg(SH.inkFs), silk: orbProg(SH.silkFs) };
+      this._inkEase = { level: 0, bass: 0, high: 0, speakE: 0 };
       this.floatOK = !!gl.getExtension('EXT_color_buffer_float');
       this.rt = null;
 
@@ -274,11 +293,15 @@
       const t = this._opt('theme');
       const light = t === 'light' || (t !== 'dark' && !window.matchMedia('(prefers-color-scheme: dark)').matches);
       this._light = light;
-      this._bg = hexColor(this._opt('background')) || (light ? BG.light : BG.dark);
+      const custom = hexColor(this._opt('background'));
+      this._bg = custom || (light ? BG.light : BG.dark);
+      // Light theme with no background colour: transparent, so the orb and its glow sit on whatever is behind.
+      // Dark always paints its background (every dark pass writes alpha 1).
+      this._clear = light && !custom;
       gl.useProgram(this.gprog); gl.uniform1f(this.GU.uLight, light ? 1 : 0);
       gl.useProgram(this.prog); gl.uniform1f(this.U.uLight, light ? 1 : 0);
       gl.blendFunc(gl.ONE, light ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
-      gl.clearColor(this._bg[0], this._bg[1], this._bg[2], 1);
+      if (this._clear) gl.clearColor(0, 0, 0, 0); else gl.clearColor(this._bg[0], this._bg[1], this._bg[2], 1);
     }
 
     // ---- Audio: two channels, user (mic -> Idle) and AI (assistant voice -> Speaking) ----
@@ -421,14 +444,41 @@
       const t = this._motionTime;
       this._introT = Math.min(INTRO_END, this._introT + dt);
       const intro = { introOn: this._introT < INTRO_END ? 1 : 0, introT: this._introT };
-      if (this._opt('orb') === 'glass') {
+      if (this._opt('orb') === 'pearl' || this._opt('orb') === 'silk') {
+        const st = Object.assign({ timeL: t, timeT: t, spinL: this._spin, spinT: this._spin, flowT: this._flow,
+                                   morph: m, fit: this._fit }, intro, this._liveSpeak());
+        const e = this._inkEase; // ease the voice in and out so the soft orb swells like liquid
+        for (const k in e) { e[k] += ((st[k] || 0) - e[k]) * (st[k] > e[k] ? 0.18 : 0.08); st[k] = e[k]; }
+        this._renderInk(st, W, H, this.orbs[this._opt('orb')]);
+      } else if (this._opt('orb') === 'glass') {
         const st = Object.assign({ timeL: t, timeT: t, spinL: this._spin, spinT: this._spin, flowL: this._flow, flowT: this._flow,
                                    morph: m, fit: this._fit }, intro, this._liveSpeak());
-        this._renderGlass(st, this._light ? null : this.rt, W, H);
+        if (this._light) this._renderGlassLight(st, this.rt, W, H);
+        else this._renderGlass(st, this.rt, W, H);
       } else {
         this._renderDots(Object.assign({ timeL: t, timeT: t, rotL: this._rot, spinT: this._spin, flowT: this._flow, morph: m,
                                          fit: this._fit }, intro, this._liveSpeak()), W, H);
       }
+    }
+
+    _renderInk(st, w, h, P) {
+      const gl = this.gl, IU = P.U, bg = this._bg;
+      gl.disable(gl.BLEND);
+      gl.useProgram(P.prog);
+      gl.bindVertexArray(this.postVao);
+      gl.uniform2f(IU.uFit, st.fit[0], st.fit[1]);
+      gl.uniform3f(IU.uBg, bg[0], bg[1], bg[2]);
+      gl.uniform1f(IU.uTimeL, st.timeL); gl.uniform1f(IU.uTimeT, st.timeT);
+      gl.uniform1f(IU.uSpinL, st.spinL * 0.6); gl.uniform1f(IU.uSpinT, st.spinT);
+      gl.uniform1f(IU.uFlowT, st.flowT); gl.uniform1f(IU.uLoopP, 0);
+      gl.uniform1f(IU.uLevel, st.level); gl.uniform1f(IU.uBass, st.bass); gl.uniform1f(IU.uHigh, st.high);
+      gl.uniform1f(IU.uMorph, st.morph);
+      gl.uniform1f(IU.uSpeak, st.speak || 0); gl.uniform1f(IU.uSpeakE, st.speakE || 0);
+      gl.uniform1f(IU.uGray, st.gray || 0); gl.uniform1f(IU.uHue, st.hue || 0);
+      gl.uniform1f(IU.uIntro, st.introOn ? Math.min(1, (st.introT || 0) / INTRO_END) : 1);
+      gl.uniform1f(IU.uFlipY, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.BLEND);
     }
 
     _renderDots(st, w, h) {
@@ -502,6 +552,51 @@
       gl.activeTexture(gl.TEXTURE0);
       gl.enable(gl.BLEND);
       gl.clearColor(bg[0], bg[1], bg[2], 1);
+    }
+
+    // Light theme glass: same meshes and motion into the float target, then bubble + coloured glow over the background.
+    _renderGlassLight(st, rt, w, h) {
+      const gl = this.gl;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, rt.scene.fbo);
+      gl.viewport(0, 0, rt.scene.w, rt.scene.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      this._renderGlass(st, null, w, h);
+
+      gl.disable(gl.BLEND);
+      gl.useProgram(this.blurLProg);
+      gl.bindVertexArray(this.postVao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(this.BLU.tex, 0);
+      const pass = (src, dst, dx, dy) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+        gl.viewport(0, 0, dst.w, dst.h);
+        gl.bindTexture(gl.TEXTURE_2D, src.tex);
+        gl.uniform2f(this.BLU.dir, dx / src.w, dy / src.h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      };
+      pass(rt.scene, rt.a, 0, 0);
+      pass(rt.a, rt.b, 1, 0); pass(rt.b, rt.a, 0, 1);
+      pass(rt.a, rt.b, 2.5, 0); pass(rt.b, rt.a, 0, 2.5);
+      pass(rt.a, rt.b, 4, 0); pass(rt.b, rt.a, 0, 4);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(this.compLProg);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rt.scene.tex);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, rt.a.tex);
+      gl.uniform1i(this.CLU.scene, 0); gl.uniform1i(this.CLU.bloom, 1);
+      const bg = this._bg;
+      gl.uniform3f(this.CLU.bg, bg[0], bg[1], bg[2]);
+      gl.uniform1f(this.CLU.flip, 0);
+      gl.uniform1f(this.CLU.clear, this._clear ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (this._clear) gl.clearColor(0, 0, 0, 0); else gl.clearColor(bg[0], bg[1], bg[2], 1);
     }
   }
 
